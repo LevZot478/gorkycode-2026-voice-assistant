@@ -347,17 +347,20 @@ def _decode_intent(content):
         missing = []
     clean = {k: data.get(k) for k in REQUIRED_KEYS}
     clean["missing_fields"] = missing
-    if clean["action"] not in ("create_task", "create_meeting",
+    if not isinstance(clean["action"], str) or clean["action"] not in ("create_task", "create_meeting",
                               "list_events", "search_events", "clarify"):
         raise ValueError("AI не смог определить действие.")
+    for key in REQUIRED_KEYS - {"missing_fields"}:
+        if clean[key] is not None and not isinstance(clean[key], str):
+            raise ValueError(f"AI вернул некорректное поле: {key}")
     return clean
 
 
-def parse_intent(text: str, now_iso: str) -> dict:
+def parse_intent(text: str, now_iso: str, *, force_llm: bool = False) -> dict:
     """Convert natural language to the 9-key intent contract used by backend."""
     text = re.sub(r"\bпосле\s+завтра\b", "послезавтра", text,
                   flags=re.IGNORECASE)
-    if os.getenv("FAST_INTENT", "0").lower() in ("1", "true", "yes"):
+    if not force_llm and os.getenv("FAST_INTENT", "0").lower() in ("1", "true", "yes"):
         from ai.fast_intent import parse_fast_intent
         fast = parse_fast_intent(text, now_iso)
         if fast is not None:
@@ -381,8 +384,10 @@ def parse_intent(text: str, now_iso: str) -> dict:
         raise RuntimeError(
             f"AI API вернул HTTP {code}. Проверьте ключ, доступ к модели и лимиты."
         ) from exc
+    except requests.exceptions.Timeout as exc:
+        raise RuntimeError("Модель не ответила вовремя. Повторите запрос или включите быстрый режим.") from exc
     except requests.exceptions.RequestException as exc:
-        raise RuntimeError("AI API недоступен по сети; проверьте соединение.") from exc
+        raise RuntimeError("AI API недоступен. Проверьте запуск Ollama или настройки провайдера.") from exc
 
     intent = _decode_intent(content)
     if intent["action"] == "create_task":

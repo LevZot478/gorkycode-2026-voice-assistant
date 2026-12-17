@@ -307,13 +307,13 @@ def handle_request(text, from_voice=False):
         elif spoken_time:
             time_value = spoken_time
 
-        if time_value:
+        if time_value and re.fullmatch(r"\s*(?:в\s*)?[\w\s:.]+\s*", text.lower()) and len(text.split()) <= 5 and not re.search(r"встреч|задач|напомн|найд|покаж|расписан", text.lower()):
             full_text = f"{pending['text']} в {time_value}"
-            st.session_state.pending_meeting = None
             text = full_text
+        st.session_state.pending_meeting = None
 
     try:
-        intent = parse_intent(text, now_iso)
+        intent = parse_intent(text, now_iso, force_llm=True) if st.session_state.get("force_llm") and not USING_MOCK_AI else parse_intent(text, now_iso)
     except Exception as exc:
         return reply("error", f"Не удалось разобрать запрос: {exc}")
 
@@ -368,7 +368,8 @@ for k, v in (
     ("messages", []),
     ("last_audio_hash", None),
     ("audio_key", 0),
-    ("pending_meeting", None)
+    ("pending_meeting", None),
+    ("force_llm", False)
 ):
     st.session_state.setdefault(k, v)
 
@@ -464,12 +465,17 @@ for m in st.session_state.messages:
 # боковая панель
 with st.sidebar:
     st.markdown("## 📋 Мои события")
+    st.checkbox("Всегда использовать LLM", key="force_llm", help="Отключает быстрый парсер для проверки нейросети на защите.")
+    if st.session_state.pending_meeting and st.button("Отменить уточнение"):
+        st.session_state.pending_meeting = None
+        st.rerun()
     st.caption("Ближайшие 7 дней")
     c1, c2 = st.columns(2)
     if c1.button("🔄 Обновить"):
         st.rerun()
     if c2.button("🧹 Чат"):
         st.session_state.messages = []
+        st.session_state.pending_meeting = None
         st.rerun()
     try:
         start = datetime.now(MSK).replace(hour=0, minute=0, second=0,
@@ -477,5 +483,10 @@ with st.sidebar:
         upcoming = list_events(start.isoformat(),
                                (start + timedelta(days=7)).isoformat())
         render_events(upcoming, show_empty=True)
+        if not USING_MOCK_BACKEND:
+            undated = [e for e in list_events() if not e.get("scheduled_at") and not e.get("due_date")]
+            if undated:
+                st.markdown("### Без срока")
+                render_events(undated)
     except Exception as exc:
         st.error("Не удалось загрузить события. Проверьте настройки базы данных.")
