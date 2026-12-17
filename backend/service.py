@@ -6,6 +6,9 @@ from typing import Any, Dict, List, Optional
 from backend import database
 from backend.models import (
     VALID_ACTIONS,
+    VALID_KINDS,
+    is_valid_due_date,
+    is_valid_iso_datetime,
     make_result,
     normalize_iso_datetime,
     now_moscow_iso,
@@ -88,12 +91,29 @@ def _get_next_supabase_id(client) -> int:
 def execute_intent(intent: Dict[str, Any]) -> Dict[str, Any]:
     """Главная публичная функция разбора и исполнения намерений."""
     action = intent.get("action")
-    if action not in VALID_ACTIONS:
+    if not isinstance(action, str) or action not in VALID_ACTIONS:
         return make_result(
             ok=False,
             message=f"Неизвестное действие: {action}",
             error_code="validation_error",
         )
+
+    if action in ("create_task", "create_meeting"):
+        title = intent.get("title")
+        kind = intent.get("kind") or ("meeting" if action == "create_meeting" else "task")
+        if not isinstance(title, str) or not title.strip():
+            return make_result(ok=False, message="Укажите название события", error_code="validation_error")
+        if not isinstance(kind, str) or kind not in VALID_KINDS or (action == "create_meeting" and kind != "meeting") or (action == "create_task" and kind == "meeting"):
+            return make_result(ok=False, message="Некорректный тип события", error_code="validation_error")
+        if intent.get("date_time") is not None and not is_valid_iso_datetime(intent["date_time"]):
+            return make_result(ok=False, message="Некорректная дата или время", error_code="validation_error")
+        if intent.get("due_date") is not None and not is_valid_due_date(intent["due_date"]):
+            return make_result(ok=False, message="Некорректная дата дедлайна", error_code="validation_error")
+    if action == "list_events":
+        start, end = intent.get("period_start"), intent.get("period_end")
+        if not (is_valid_iso_datetime(start) and is_valid_iso_datetime(end)) or normalize_iso_datetime(start) >= normalize_iso_datetime(end):
+            return make_result(ok=False, message="Укажите корректный период поиска", error_code="validation_error")
+        intent = {**intent, "period_start": normalize_iso_datetime(start), "period_end": normalize_iso_datetime(end)}
 
     if action == "create_meeting":
         date_time = intent.get("date_time")
@@ -182,7 +202,10 @@ def execute_intent(intent: Dict[str, Any]) -> Dict[str, Any]:
             return make_result(ok=True, message="Список событий получен", events=events)
 
         elif action == "search_events":
-            events = search_events(intent.get("query") or intent.get("title") or "")
+            query = intent.get("query") or intent.get("title") or ""
+            if not isinstance(query, str) or not query.strip():
+                return make_result(ok=False, message="Укажите, что нужно найти", error_code="validation_error")
+            events = search_events(query)
             return make_result(ok=True, message="Поиск завершен", events=events)
 
         elif action == "clarify":
