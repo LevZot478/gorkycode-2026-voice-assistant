@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -36,7 +37,11 @@ def get_db_path() -> str:
 
 def get_connection() -> sqlite3.Connection:
     """Возвращает соединение с SQLite (для тестов и локального режима)."""
-    conn = sqlite3.connect(get_db_path())
+    path = get_db_path()
+    if path != ":memory:":
+        path = str(Path(path).expanduser())
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     return conn
 
